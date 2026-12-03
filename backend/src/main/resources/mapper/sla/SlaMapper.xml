@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.casecircuit.sla.persistence.SlaMapper">
+    <sql id="calendarColumns">
+        id, calendar_key AS `key`, revision, zone_id, tzdb_version, zone_rules, rules_from, rules_until,
+        weekly_intervals, created_at
+    </sql>
+    <select id="calendar" resultType="com.casecircuit.sla.persistence.SlaMapper$Calendar">
+        SELECT <include refid="calendarColumns"/> FROM business_calendars WHERE tenant_id = #{tenantId} AND id = #{id}
+    </select>
+    <select id="latestCalendar" resultType="com.casecircuit.sla.persistence.SlaMapper$Calendar">
+        SELECT <include refid="calendarColumns"/> FROM business_calendars
+        WHERE tenant_id = #{tenantId} AND calendar_key = #{key} ORDER BY revision DESC LIMIT 1
+    </select>
+    <select id="calendars" resultType="com.casecircuit.sla.persistence.SlaMapper$Calendar">
+        SELECT <include refid="calendarColumns"/> FROM business_calendars c WHERE c.tenant_id = #{tenantId}
+        <if test="key != null">AND c.calendar_key = #{key}</if>
+        <if test="latest">
+            AND NOT EXISTS (SELECT 1 FROM business_calendars newer WHERE newer.tenant_id = c.tenant_id
+                AND newer.calendar_key = c.calendar_key AND newer.revision &gt; c.revision)
+        </if>
+        <if test="after != null">AND c.id &gt; #{after}</if>
+        ORDER BY c.id LIMIT #{size}
+    </select>
+    <select id="exceptions" resultType="com.casecircuit.sla.persistence.SlaMapper$ExceptionDay">
+        SELECT local_business_date AS `date`, intervals, label FROM business_calendar_exceptions
+        WHERE tenant_id = #{tenantId} AND calendar_id = #{calendarId} ORDER BY local_business_date
+    </select>
+    <insert id="insertCalendar">
+        INSERT INTO business_calendars (id,tenant_id,calendar_key,revision,zone_id,tzdb_version,zone_rules,rules_from,
+                                       rules_until,weekly_intervals,created_at)
+        VALUES (#{calendar.id},#{tenantId},#{calendar.key},#{calendar.revision},#{calendar.zoneId},#{calendar.tzdbVersion},
+                #{calendar.zoneRules},#{calendar.rulesFrom},#{calendar.rulesUntil},#{calendar.weeklyIntervals},#{calendar.createdAt})
+    </insert>
+    <insert id="insertException">
+        INSERT INTO business_calendar_exceptions (tenant_id,calendar_id,local_business_date,intervals,label)
+        VALUES (#{tenantId},#{calendarId},#{exception.date},#{exception.intervals},#{exception.label})
+    </insert>
+
+    <sql id="policyColumns">
+        id, name, priority, revision, calendar_id, response_minutes, resolution_minutes, warning_pct, effective_at,
+        retired_at, created_at
+    </sql>
+    <select id="policy" resultType="com.casecircuit.sla.persistence.SlaMapper$Policy">
+        SELECT <include refid="policyColumns"/> FROM sla_policies WHERE tenant_id = #{tenantId} AND id = #{id}
+    </select>
+    <select id="activePolicy" resultType="com.casecircuit.sla.persistence.SlaMapper$Policy">
+        SELECT <include refid="policyColumns"/> FROM sla_policies
+        WHERE tenant_id = #{tenantId} AND priority = #{priority} AND active_slot = 1
+    </select>
+    <select id="latestPolicy" resultType="com.casecircuit.sla.persistence.SlaMapper$Policy">
+        SELECT <include refid="policyColumns"/> FROM sla_policies
+        WHERE tenant_id = #{tenantId} AND priority = #{priority} ORDER BY revision DESC LIMIT 1
+    </select>
+    <select id="policies" resultType="com.casecircuit.sla.persistence.SlaMapper$Policy">
+        SELECT <include refid="policyColumns"/> FROM sla_policies p WHERE p.tenant_id = #{tenantId}
+        <if test="priority != null">AND p.priority = #{priority}</if>
+        <if test="latest">
+            AND NOT EXISTS (SELECT 1 FROM sla_policies newer WHERE newer.tenant_id = p.tenant_id
+                AND newer.priority = p.priority AND newer.revision &gt; p.revision)
+        </if>
+        <if test="active != null">
+            <choose>
+                <when test="active">AND p.active_slot = 1</when>
+                <otherwise>AND p.retired_at IS NOT NULL</otherwise>
+            </choose>
+        </if>
+        <if test="after != null">AND p.id &gt; #{after}</if>
+        ORDER BY p.id LIMIT #{size}
+    </select>
+    <insert id="insertPolicy">
+        INSERT INTO sla_policies (id,tenant_id,name,priority,revision,calendar_id,response_minutes,resolution_minutes,
+                                  warning_pct,effective_at,retired_at,created_at)
+        VALUES (#{policy.id},#{tenantId},#{policy.name},#{policy.priority},#{policy.revision},#{policy.calendarId},
+                #{policy.responseMinutes},#{policy.resolutionMinutes},#{policy.warningPct},#{policy.effectiveAt},
+                #{policy.retiredAt},#{policy.createdAt})
+    </insert>
+    <update id="retirePolicy">
+        UPDATE sla_policies SET retired_at = #{now} WHERE tenant_id = #{tenantId} AND id = #{id} AND active_slot = 1
+    </update>
+
+    <sql id="cycleColumns">
+        id, ticket_id, policy_id, cycle_no, opened_at, ended_at, end_kind, response_due_at, responded_at,
+        response_work_seconds, response_warning_at, response_breached_at, resolution_due_at, resolution_work_seconds,
+        resolution_warning_at, resolution_breached_at, last_resumed_at, paused_at, next_check_at, failure_count, resolved_by, version
+    </sql>
+    <sql id="cycleScope">WHERE tenant_id = #{tenantId} AND ticket_id = #{ticketId}</sql>
+    <select id="cycle" resultType="com.casecircuit.sla.persistence.SlaMapper$Cycle">
+        SELECT <include refid="cycleColumns"/> FROM ticket_sla_cycles
+        <include refid="cycleScope"/> AND cycle_no = #{cycleNo}
+    </select>
+    <select id="lockCycle" resultType="com.casecircuit.sla.persistence.SlaMapper$Cycle">
+        SELECT <include refid="cycleColumns"/> FROM ticket_sla_cycles
+        <include refid="cycleScope"/> AND cycle_no = #{cycleNo} FOR UPDATE
+    </select>
+    <select id="lockCycleById" resultType="com.casecircuit.sla.persistence.SlaMapper$Cycle">
+        SELECT <include refid="cycleColumns"/> FROM ticket_sla_cycles
+        <include refid="cycleScope"/> AND id = #{id} FOR UPDATE
+    </select>
+    <select id="cycles" resultType="com.casecircuit.sla.persistence.SlaMapper$Cycle">
+        SELECT <include refid="cycleColumns"/> FROM ticket_sla_cycles <include refid="cycleScope"/>
+        <if test="afterCycleNo != null">AND cycle_no &lt; #{afterCycleNo}</if>
+        ORDER BY cycle_no DESC LIMIT #{size}
+    </select>
+    <insert id="insertCycle">
+        INSERT INTO ticket_sla_cycles (tenant_id,<include refid="cycleColumns"/>)
+        VALUES (#{tenantId},#{cycle.id},#{cycle.ticketId},#{cycle.policyId},#{cycle.cycleNo},#{cycle.openedAt},
+                #{cycle.endedAt},#{cycle.endKind},#{cycle.responseDueAt},#{cycle.respondedAt},#{cycle.responseWorkSeconds},
+                #{cycle.responseWarningAt},#{cycle.responseBreachedAt},#{cycle.resolutionDueAt},#{cycle.resolutionWorkSeconds},
+                #{cycle.resolutionWarningAt},#{cycle.resolutionBreachedAt},#{cycle.lastResumedAt},#{cycle.pausedAt},
+                #{cycle.nextCheckAt},#{cycle.failureCount},#{cycle.resolvedBy},#{cycle.version})
+    </insert>
+    <update id="updateCycle">
+        UPDATE ticket_sla_cycles SET policy_id=#{cycle.policyId},ended_at=#{cycle.endedAt},end_kind=#{cycle.endKind},
+            response_due_at=#{cycle.responseDueAt},responded_at=#{cycle.respondedAt},response_work_seconds=#{cycle.responseWorkSeconds},
+            response_warning_at=#{cycle.responseWarningAt},response_breached_at=#{cycle.responseBreachedAt},
+            resolution_due_at=#{cycle.resolutionDueAt},resolution_work_seconds=#{cycle.resolutionWorkSeconds},
+            resolution_warning_at=#{cycle.resolutionWarningAt},resolution_breached_at=#{cycle.resolutionBreachedAt},
+            last_resumed_at=#{cycle.lastResumedAt},paused_at=#{cycle.pausedAt},next_check_at=#{cycle.nextCheckAt},
+            failure_count=#{cycle.failureCount},resolved_by=#{cycle.resolvedBy},version=version+1
+        WHERE tenant_id = #{tenantId} AND ticket_id = #{cycle.ticketId} AND id = #{cycle.id} AND version = #{expectedVersion}
+    </update>
+    <!-- The SLA job alone discovers candidates across tenants. Every subsequent operation rechecks tenant and ticket. -->
+    <select id="due" resultType="com.casecircuit.sla.persistence.SlaMapper$Candidate">
+        SELECT c.tenant_id, c.ticket_id, c.id AS cycle_id, c.next_check_at, c.version, c.failure_count
+        FROM ticket_sla_cycles c
+        JOIN tenants organization ON organization.id = c.tenant_id AND organization.status = 'ACTIVE'
+        JOIN tickets t ON t.tenant_id = c.tenant_id AND t.id = c.ticket_id AND t.archived_at IS NULL
+        WHERE c.next_check_at &lt;= #{now} AND c.ended_at IS NULL AND c.cycle_no = t.cycle_no
+        ORDER BY c.next_check_at, c.tenant_id, c.id LIMIT #{size}
+    </select>
+    <update id="postpone">
+        UPDATE ticket_sla_cycles SET next_check_at = #{nextCheckAt}, failure_count = failure_count+1, version = version+1
+        <include refid="cycleScope"/> AND id = #{cycleId} AND version = #{expectedVersion}
+        AND ended_at IS NULL AND next_check_at IS NOT NULL
+    </update>
+
+    <select id="milestones" resultType="com.casecircuit.sla.persistence.SlaMapper$Milestone">
+        SELECT id, cycle_id, metric, kind, effective_at, recorded_at FROM sla_milestones
+        WHERE tenant_id = #{tenantId} AND cycle_id = #{cycleId} ORDER BY effective_at, id
+    </select>
+    <insert id="insertMilestone">
+        INSERT INTO sla_milestones (id,tenant_id,cycle_id,metric,kind,effective_at,recorded_at)
+        VALUES (#{milestone.id},#{tenantId},#{milestone.cycleId},#{milestone.metric},#{milestone.kind},
+                #{milestone.effectiveAt},#{milestone.recordedAt})
+    </insert>
+    <sql id="activeRecipients">
+        SELECT m.id FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+        WHERE m.tenant_id = #{tenantId} AND m.status = 'ACTIVE' AND u.status = 'ACTIVE'
+    </sql>
+    <select id="dispatchRecipients" resultType="java.util.UUID">
+        <include refid="activeRecipients"/>
+        AND EXISTS (SELECT 1 FROM membership_roles mr
+            JOIN role_permissions p ON p.tenant_id = mr.tenant_id AND p.role_id = mr.role_id
+            WHERE mr.tenant_id = m.tenant_id AND mr.membership_id = m.id
+            AND p.permission_code IN ('ticket.read.tenant','ticket.comment.internal')
+            GROUP BY mr.membership_id HAVING COUNT(DISTINCT p.permission_code) = 2)
+        ORDER BY m.id
+    </select>
+    <select id="activeRecipient" resultType="java.util.UUID">
+        <include refid="activeRecipients"/> AND m.id = #{membershipId}
+    </select>
+</mapper>

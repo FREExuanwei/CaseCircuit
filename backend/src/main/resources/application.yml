@@ -1,0 +1,68 @@
+spring:
+  task:
+    scheduling:
+      pool:
+        size: 4
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
+      file-size-threshold: 11MB
+  application:
+    name: casecircuit-api
+    version: '@project.version@'
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+  liquibase:
+    enabled: false
+    change-log: classpath:/db/changelog/db.changelog-master.yaml
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+
+server:
+  address: 127.0.0.1
+  port: ${CASECIRCUIT_API_PORT:8080}
+  servlet:
+    session:
+      timeout: 30m
+      tracking-modes: cookie
+      cookie:
+        name: __Host-cc_session
+        path: /
+        http-only: true
+        secure: true
+        same-site: lax
+
+logging:
+  structured:
+    format:
+      console: ecs
+
+springdoc:
+  api-docs:
+    enabled: false
+    version: openapi_3_1
+  swagger-ui:
+    enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  type-handlers-package: com.casecircuit.common.infrastructure
+  global-config:
+    banner: false
+  configuration:
+    cache-enabled: false
+    map-underscore-to-camel-case: true
+    arg-name-based-constructor-auto-mapping: true

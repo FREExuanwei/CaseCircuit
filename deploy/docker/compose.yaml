@@ -1,0 +1,67 @@
+name: casecircuit
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/backend.Dockerfile
+      args:
+        CASECIRCUIT_JAVA_IMAGE: ${CASECIRCUIT_JAVA_IMAGE:-eclipse-temurin:25-jre}
+    environment:
+      SPRING_PROFILES_ACTIVE: mysql
+      SPRING_CONFIG_IMPORT: configtree:/run/secrets/
+      SPRING_LIQUIBASE_ENABLED: "false"
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: "8080"
+      SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES: '172\.30\.77\.10'
+      CASECIRCUIT_ORIGIN: ${CASECIRCUIT_ORIGIN:?set the exact HTTPS browser origin}
+      CASECIRCUIT_DB_URL: ${CASECIRCUIT_DB_URL:?set a dedicated MySQL JDBC URL with TLS}
+      CASECIRCUIT_DB_USER: ${CASECIRCUIT_DB_USER:?set a dedicated runtime account}
+      CASECIRCUIT_ATTACHMENTS_ENABLED: "false"
+    secrets:
+      - source: db_runtime_password
+        target: CASECIRCUIT_DB_PASSWORD
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [casecircuit]
+
+  frontend:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/frontend.Dockerfile
+      args:
+        CASECIRCUIT_NGINX_IMAGE: ${CASECIRCUIT_NGINX_IMAGE:-nginx:1.28-alpine}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8443:8443"
+    secrets:
+      - source: tls_certificate
+        target: tls.crt
+      - source: tls_private_key
+        target: tls.key
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      casecircuit:
+        ipv4_address: 172.30.77.10
+
+networks:
+  casecircuit:
+    ipam:
+      config:
+        - subnet: 172.30.77.0/24
+
+secrets:
+  db_runtime_password:
+    file: ${CASECIRCUIT_DB_PASSWORD_FILE:?set the private runtime password file}
+  tls_certificate:
+    file: ${CASECIRCUIT_TLS_CERT_FILE:?set the TLS certificate PEM file}
+  tls_private_key:
+    file: ${CASECIRCUIT_TLS_KEY_FILE:?set the private TLS key file}

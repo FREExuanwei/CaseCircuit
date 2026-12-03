@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.casecircuit.permission.persistence.RoleMapper">
+    <insert id="insert">
+        INSERT INTO roles (id,tenant_id,role_code,name,is_builtin,created_at)
+        VALUES (#{id},#{tenantId},#{code},#{name},TRUE,#{now})
+    </insert>
+    <insert id="insertPermission">
+        INSERT INTO role_permissions (tenant_id,role_id,permission_code) VALUES (#{tenantId},#{roleId},#{permission})
+    </insert>
+    <insert id="grant">
+        INSERT INTO membership_roles (tenant_id,membership_id,role_id,granted_at)
+        SELECT tenant_id, #{memberId}, id, #{now} FROM roles WHERE tenant_id = #{tenantId} AND role_code = #{roleCode}
+    </insert>
+    <delete id="revoke">
+        DELETE FROM membership_roles WHERE tenant_id = #{tenantId} AND membership_id = #{memberId}
+        AND role_id IN (SELECT id FROM roles WHERE tenant_id = #{tenantId} AND role_code = #{roleCode})
+    </delete>
+    <select id="memberCodes" resultType="string">
+        SELECT r.role_code FROM membership_roles mr
+        JOIN roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
+        WHERE mr.tenant_id = #{tenantId} AND mr.membership_id = #{memberId}
+        ORDER BY r.role_code
+    </select>
+    <select id="memberPermissions" resultType="com.casecircuit.permission.persistence.RoleMapper$BoundPermission">
+        SELECT r.role_code, rp.permission_code FROM membership_roles mr
+        JOIN roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
+        JOIN role_permissions rp ON rp.tenant_id = mr.tenant_id AND rp.role_id = mr.role_id
+        WHERE mr.tenant_id = #{tenantId} AND mr.membership_id = #{memberId}
+        ORDER BY r.role_code,rp.permission_code
+    </select>
+    <select id="roles" resultType="com.casecircuit.permission.persistence.RoleMapper$RoleRow">
+        SELECT id, role_code AS code, name FROM roles WHERE tenant_id = #{tenantId}
+        <if test="after != null">AND role_code &gt; #{after}</if>
+        ORDER BY role_code LIMIT #{limit}
+    </select>
+    <select id="rolePermissions" resultType="string">
+        SELECT permission_code FROM role_permissions WHERE tenant_id = #{tenantId} AND role_id = #{roleId}
+        ORDER BY permission_code
+    </select>
+    <select id="permissions" resultType="com.casecircuit.permission.persistence.RoleMapper$Permission">
+        SELECT code, description FROM permissions
+        <if test="after != null">WHERE code &gt; #{after}</if>
+        ORDER BY code LIMIT #{limit}
+    </select>
+</mapper>

@@ -1,0 +1,11 @@
+databaseChangeLog:
+  - include:
+      file: db/changelog/phase-2.sql
+  - include:
+      file: db/changelog/phase-3.sql
+  - include:
+      file: db/changelog/phase-4.sql
+  - include:
+      file: db/changelog/phase-5-notification.sql
+  - include:
+      file: db/changelog/phase-5-attachments.sql

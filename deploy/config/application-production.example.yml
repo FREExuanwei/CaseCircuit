@@ -1,0 +1,46 @@
+spring:
+  config:
+    activate:
+      on-profile: mysql
+  liquibase:
+    enabled: false
+  datasource:
+    url: ${CASECIRCUIT_DB_URL}
+    username: ${CASECIRCUIT_DB_USER}
+    password: ${CASECIRCUIT_DB_PASSWORD}
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+server:
+  address: 127.0.0.1
+  shutdown: graceful
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        name: __Host-cc_session
+        path: /
+        secure: true
+        http-only: true
+        same-site: lax
+
+casecircuit:
+  allowed-origins: ${CASECIRCUIT_ORIGIN}
+  registration-enabled: false
+  attachments:
+    enabled: false
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never

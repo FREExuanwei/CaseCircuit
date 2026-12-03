@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.casecircuit.notification.persistence.NotificationMapper">
+    <insert id="enqueue">
+        INSERT INTO notification_outbox (id,tenant_id,ticket_id,event_key,event_type,visibility,payload,available_at,created_at)
+        VALUES (#{id},#{tenantId},#{ticketId},#{eventKey},#{eventType},#{visibility},#{payload},#{availableAt},#{createdAt})
+    </insert>
+    <select id="dispatchers" resultType="java.util.UUID">
+        SELECT m.id FROM tenant_memberships m
+        JOIN users u ON u.id = m.user_id AND u.status = 'ACTIVE'
+        JOIN membership_roles mr ON mr.tenant_id = m.tenant_id AND mr.membership_id = m.id
+        JOIN role_permissions rp ON rp.tenant_id = mr.tenant_id AND rp.role_id = mr.role_id
+        WHERE m.tenant_id = #{tenantId} AND m.status = 'ACTIVE'
+        GROUP BY m.id
+        HAVING MAX(CASE WHEN rp.permission_code = 'ticket.assign' THEN 1 ELSE 0 END) = 1
+           AND MAX(CASE WHEN rp.permission_code = 'notification.self' THEN 1 ELSE 0 END) = 1
+        <if test="internal">AND MAX(CASE WHEN rp.permission_code = 'ticket.comment.internal' THEN 1 ELSE 0 END) = 1</if>
+        ORDER BY m.id
+    </select>
+
+    <!-- Discovery is bounded and cross-tenant. Delivery reloads each event inside its own tenant transaction. -->
+    <select id="due" resultType="com.casecircuit.notification.persistence.NotificationMapper$Candidate">
+        SELECT o.tenant_id, o.id, o.attempt_count, o.available_at
+        FROM notification_outbox o JOIN tenants organization ON organization.id = o.tenant_id AND organization.status = 'ACTIVE'
+        WHERE o.status = 'PENDING' AND o.available_at &lt;= #{now}
+        ORDER BY o.available_at, o.id LIMIT #{size}
+    </select>
+    <select id="lockEvent" resultType="com.casecircuit.notification.persistence.NotificationMapper$Event">
+        SELECT id,ticket_id,event_type,schema_version,payload,status,attempt_count,available_at,created_at
+        FROM notification_outbox WHERE tenant_id = #{tenantId} AND id = #{eventId} FOR UPDATE
+    </select>
+    <update id="processed">
+        UPDATE notification_outbox SET status='PROCESSED',processed_at=#{now},last_error_code=NULL
+        WHERE tenant_id=#{tenantId} AND id=#{eventId} AND status='PENDING' AND attempt_count=#{expectedAttempts}
+    </update>
+    <update id="failed">
+        UPDATE notification_outbox SET attempt_count=attempt_count+1, available_at=#{next}, last_error_code=#{code}
+        <if test="terminal">,status='FAILED'</if>
+        WHERE tenant_id=#{tenantId} AND id=#{eventId} AND status='PENDING' AND attempt_count=#{expectedAttempts}
+    </update>
+
+    <sql id="liveResource">
+        JOIN tenants organization ON organization.id = o.tenant_id AND organization.status = 'ACTIVE'
+        JOIN tickets t ON t.tenant_id = o.tenant_id AND t.id = o.ticket_id
+    </sql>
+    <sql id="liveAccount">JOIN users u ON u.id = m.user_id AND u.status = 'ACTIVE'</sql>
+    <sql id="currentAgent">
+        m.id = t.current_assignee_id AND m.id &lt;&gt; t.requester_member_id
+        AND MAX(CASE WHEN r.role_code = 'AGENT' THEN 1 ELSE 0 END) = 1
+    </sql>
+    <sql id="organizationReader">
+        t.number IS NOT NULL AND MAX(CASE WHEN rp.permission_code = 'ticket.read.tenant' THEN 1 ELSE 0 END) = 1
+    </sql>
+    <!-- The ticket read scopes and internal-comment rule match TicketAccess. Apply before pagination and counting. -->
+    <sql id="visible">
+        AND m.status = 'ACTIVE'
+        AND EXISTS (
+            SELECT 1 FROM membership_roles mr
+            JOIN roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
+            JOIN role_permissions rp ON rp.tenant_id = mr.tenant_id AND rp.role_id = mr.role_id
+            WHERE mr.tenant_id = m.tenant_id AND mr.membership_id = m.id
+            GROUP BY mr.membership_id
+            HAVING MAX(CASE WHEN rp.permission_code = 'notification.self' THEN 1 ELSE 0 END) = 1
+            AND ((m.id = t.requester_member_id AND MAX(CASE WHEN rp.permission_code = 'ticket.read.self' THEN 1 ELSE 0 END) = 1)
+                OR (<include refid="currentAgent"/> AND MAX(CASE WHEN rp.permission_code = 'ticket.read.assigned' THEN 1 ELSE 0 END) = 1)
+                OR (<include refid="organizationReader"/>))
+            AND (o.visibility = 'PUBLIC' OR (MAX(CASE WHEN rp.permission_code = 'ticket.comment.internal' THEN 1 ELSE 0 END) = 1
+                AND ((<include refid="currentAgent"/>) OR (<include refid="organizationReader"/>))))
+        )
+    </sql>
+    <select id="eligible" resultType="java.util.UUID">
+        SELECT m.id FROM notification_outbox o <include refid="liveResource"/>
+        JOIN tenant_memberships m ON m.tenant_id = o.tenant_id <include refid="liveAccount"/>
+        WHERE o.tenant_id = #{tenantId} AND o.id = #{eventId} AND m.id IN
+        <foreach collection="snapshot" item="candidate" open="(" separator="," close=")">#{candidate}</foreach>
+        AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.tenant_id = o.tenant_id
+            AND n.outbox_id = o.id AND n.recipient_member_id = m.id)
+        <include refid="visible"/> ORDER BY m.id
+    </select>
+    <insert id="deliver">
+        INSERT INTO notifications (id,tenant_id,outbox_id,recipient_member_id,type,created_at)
+        VALUES (#{id},#{tenantId},#{eventId},#{recipient},#{type},#{createdAt})
+    </insert>
+
+    <sql id="inbox">
+        FROM notifications n JOIN notification_outbox o ON o.tenant_id = n.tenant_id AND o.id = n.outbox_id
+        <include refid="liveResource"/>
+        JOIN tenant_memberships m ON m.tenant_id = n.tenant_id AND m.id = n.recipient_member_id
+        <include refid="liveAccount"/>
+        WHERE n.tenant_id = #{tenantId} AND n.recipient_member_id = #{memberId}
+        <include refid="visible"/>
+    </sql>
+    <select id="list" resultType="com.casecircuit.notification.persistence.NotificationMapper$Row">
+        SELECT n.id, o.ticket_id, n.type, n.created_at, n.read_at <include refid="inbox"/>
+        <if test="type != null">AND n.type = #{type}</if>
+        <if test="unread != null">
+            <choose><when test="unread">AND n.read_at IS NULL</when><otherwise>AND n.read_at IS NOT NULL</otherwise></choose>
+        </if>
+        <if test="afterAt != null">
+            AND (n.created_at &lt; #{afterAt} OR (n.created_at = #{afterAt} AND n.id &lt; #{afterId}))
+        </if>
+        ORDER BY n.created_at DESC, n.id DESC LIMIT #{size}
+    </select>
+    <select id="find" resultType="com.casecircuit.notification.persistence.NotificationMapper$Row">
+        SELECT n.id,o.ticket_id,n.type,n.created_at,n.read_at <include refid="inbox"/> AND n.id = #{id}
+    </select>
+    <select id="unreadCount" resultType="long">
+        SELECT COUNT(*) <include refid="inbox"/> AND n.read_at IS NULL
+    </select>
+    <select id="stamp" resultType="com.casecircuit.notification.persistence.NotificationMapper$Stamp">
+        SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN n.read_at IS NULL THEN 1 ELSE 0 END),0) AS unread,
+            MAX(n.created_at) AS newest_at <include refid="inbox"/>
+    </select>
+    <update id="read">
+        UPDATE notifications SET read_at = CASE WHEN created_at &gt; #{now} THEN created_at ELSE #{now} END
+        WHERE tenant_id = #{tenantId} AND recipient_member_id = #{memberId} AND read_at IS NULL
+        <if test="id != null">AND id = #{id}</if>
+        AND EXISTS (
+            SELECT 1 FROM notification_outbox o <include refid="liveResource"/>
+            JOIN tenant_memberships m ON m.tenant_id = o.tenant_id AND m.id = #{memberId}
+            <include refid="liveAccount"/>
+            WHERE o.tenant_id = #{tenantId} AND o.id = notifications.outbox_id
+            <include refid="visible"/>
+        )
+    </update>
+</mapper>

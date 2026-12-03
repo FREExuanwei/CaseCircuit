@@ -1,0 +1,333 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.casecircuit.ticket.persistence.TicketMapper">
+    <sql id="ticketColumns">
+        t.id, t.number, t.requester_member_id AS requester_membership_id,
+        t.current_assignee_id AS assignee_membership_id, t.category_id, t.title, t.description,
+        t.priority, t.status, t.version, t.cycle_no, t.waiting_reason, t.created_at, t.updated_at,
+        t.first_submitted_at, t.last_resolved_at, t.archived_at
+    </sql>
+    <sql id="ticketLabels">
+        requester.display_name AS requester_display_name, assignee.display_name AS assignee_display_name,
+        c.name AS category_name
+    </sql>
+    <sql id="ticketLabelJoins">
+        JOIN tenant_memberships rm ON rm.tenant_id = t.tenant_id AND rm.id = t.requester_member_id
+        JOIN users requester ON requester.id = rm.user_id
+        LEFT JOIN tenant_memberships am ON am.tenant_id = t.tenant_id AND am.id = t.current_assignee_id
+        LEFT JOIN users assignee ON assignee.id = am.user_id
+        LEFT JOIN ticket_categories c ON c.tenant_id = t.tenant_id AND c.id = t.category_id
+    </sql>
+    <sql id="currentSlaJoin">
+        <if test="slaAsOf != null">
+            LEFT JOIN ticket_sla_cycles sc ON sc.tenant_id = t.tenant_id AND sc.ticket_id = t.id
+                AND sc.cycle_no = t.cycle_no AND sc.ended_at IS NULL AND t.archived_at IS NULL
+                AND t.status IN ('SUBMITTED','ASSIGNED','IN_PROGRESS','PENDING','REOPENED')
+        </if>
+    </sql>
+    <sql id="runningResponse">sc.responded_at IS NULL AND sc.response_due_at IS NOT NULL</sql>
+    <sql id="runningResolution">sc.paused_at IS NULL AND sc.resolution_due_at IS NOT NULL</sql>
+    <sql id="resolutionDisplayDue">
+        CASE WHEN sc.paused_at IS NULL THEN sc.resolution_due_at ELSE sc.resolution_breached_at END
+    </sql>
+    <sql id="slaDueAt">
+        <choose>
+            <when test="slaAsOf != null">
+                CASE WHEN <include refid="runningResponse"/>
+                     THEN LEAST(sc.response_due_at, COALESCE(<include refid="resolutionDisplayDue"/>, sc.response_due_at))
+                     ELSE <include refid="resolutionDisplayDue"/> END
+            </when>
+            <otherwise>NULL</otherwise>
+        </choose>
+    </sql>
+    <sql id="slaSortAt">
+        COALESCE(<include refid="slaDueAt"/>, CAST('9999-12-31 23:59:59' AS DATETIME))
+    </sql>
+    <sql id="slaRiskValue">
+        <choose>
+            <when test="slaAsOf != null">
+                CASE WHEN sc.id IS NULL THEN 'NOT_APPLICABLE'
+                     WHEN sc.response_breached_at IS NOT NULL OR sc.resolution_breached_at IS NOT NULL
+                       OR (<include refid="runningResponse"/> AND sc.response_due_at &lt; #{slaAsOf})
+                       OR (<include refid="runningResolution"/> AND sc.resolution_due_at &lt; #{slaAsOf}) THEN 'BREACHED'
+                     WHEN (<include refid="runningResponse"/> AND sc.response_warning_at &lt;= #{slaAsOf})
+                       OR (<include refid="runningResolution"/> AND sc.resolution_warning_at &lt;= #{slaAsOf}) THEN 'AT_RISK'
+                     WHEN sc.paused_at IS NOT NULL AND NOT (<include refid="runningResponse"/>) THEN 'PAUSED'
+                     ELSE 'ON_TRACK' END
+            </when>
+            <otherwise>NULL</otherwise>
+        </choose>
+    </sql>
+    <sql id="noSlaProjection">NULL AS sla_risk, NULL AS sla_due_at, NULL AS sla_sort_at</sql>
+    <sql id="keywordPattern">
+        CONCAT('%', REPLACE(REPLACE(REPLACE(LOWER(#{keyword}), '!', '!!'), '%', '!%'), '_', '!_'), '%')
+    </sql>
+    <sql id="ticketFilters">
+        WHERE t.tenant_id = #{tenantId}
+        <choose>
+            <when test="scope == 'mine'">AND t.requester_member_id = #{memberId}</when>
+            <when test="scope == 'assigned'">AND t.current_assignee_id = #{memberId} AND t.number IS NOT NULL</when>
+            <when test="scope == 'queue'">AND t.number IS NOT NULL</when>
+            <otherwise>AND 1 = 0</otherwise>
+        </choose>
+        <if test="submittedOnly and scope == 'mine'">AND t.number IS NOT NULL</if>
+        <if test="number != null">AND t.number = #{number}</if>
+        <if test="status != null">AND t.status = #{status}</if>
+        <if test="statuses != null and !statuses.isEmpty()">
+            AND t.status IN
+            <foreach collection="statuses" item="value" open="(" separator="," close=")">#{value}</foreach>
+        </if>
+        <if test="priority != null">AND t.priority = #{priority}</if>
+        <if test="categoryId != null">AND t.category_id = #{categoryId}</if>
+        <if test="assigneeId != null">AND t.current_assignee_id = #{assigneeId}</if>
+        <if test="archived != null">
+            <choose>
+                <when test="archived">AND t.archived_at IS NOT NULL</when>
+                <otherwise>AND t.archived_at IS NULL</otherwise>
+            </choose>
+        </if>
+        <if test="createdFrom != null">AND t.created_at &gt;= #{createdFrom}</if>
+        <if test="createdTo != null">AND t.created_at &lt; #{createdTo}</if>
+        <if test="slaRisk != null">AND <include refid="slaRiskValue"/> = #{slaRisk}</if>
+        <if test="keyword != null">
+            AND (LOWER(t.title) LIKE <include refid="keywordPattern"/> ESCAPE '!'
+                OR LOWER(t.description) LIKE <include refid="keywordPattern"/> ESCAPE '!'
+                OR CONCAT('cc-', CASE WHEN t.number &lt; 1000000
+                        THEN LPAD(TRIM(CAST(t.number AS CHAR(20))), 6, '0')
+                        ELSE TRIM(CAST(t.number AS CHAR(20))) END)
+                   LIKE <include refid="keywordPattern"/> ESCAPE '!')
+        </if>
+    </sql>
+    <sql id="ticketSortColumn">
+        <choose>
+            <when test="sort == 'createdAtAsc' or sort == 'createdAtDesc'">t.created_at</when>
+            <when test="sort == 'slaDueAsc'"><include refid="slaSortAt"/></when>
+            <otherwise>t.updated_at</otherwise>
+        </choose>
+    </sql>
+    <sql id="ticketSortComparison">
+        <choose>
+            <when test="sort == 'createdAtAsc' or sort == 'updatedAtAsc' or sort == 'slaDueAsc'">&gt;</when>
+            <otherwise>&lt;</otherwise>
+        </choose>
+    </sql>
+
+    <select id="find" resultType="com.casecircuit.ticket.persistence.TicketMapper$Ticket">
+        SELECT <include refid="ticketColumns"/>, <include refid="ticketLabels"/>, <include refid="noSlaProjection"/>
+        FROM tickets t <include refid="ticketLabelJoins"/>
+        WHERE t.tenant_id = #{tenantId} AND t.id = #{id}
+    </select>
+    <select id="lock" resultType="com.casecircuit.ticket.persistence.TicketMapper$Ticket">
+        SELECT <include refid="ticketColumns"/>, NULL AS requester_display_name, NULL AS assignee_display_name,
+               NULL AS category_name, <include refid="noSlaProjection"/>
+        FROM tickets t WHERE t.tenant_id = #{tenantId} AND t.id = #{id} FOR UPDATE
+    </select>
+    <select id="list" resultType="com.casecircuit.ticket.persistence.TicketMapper$Ticket">
+        SELECT <include refid="ticketColumns"/>, <include refid="ticketLabels"/>,
+        <choose>
+            <when test="slaAsOf != null">
+                <include refid="slaRiskValue"/> AS sla_risk, <include refid="slaDueAt"/> AS sla_due_at,
+                <include refid="slaSortAt"/> AS sla_sort_at
+            </when>
+            <otherwise><include refid="noSlaProjection"/></otherwise>
+        </choose>
+        FROM tickets t <include refid="ticketLabelJoins"/> <include refid="currentSlaJoin"/>
+        <include refid="ticketFilters"/>
+        <if test="afterAt != null and afterId != null">
+            AND (<include refid="ticketSortColumn"/> <include refid="ticketSortComparison"/> #{afterAt}
+                OR (<include refid="ticketSortColumn"/> = #{afterAt}
+                    AND t.id <include refid="ticketSortComparison"/> #{afterId}))
+        </if>
+        ORDER BY <include refid="ticketSortColumn"/>
+        <choose>
+            <when test="sort == 'createdAtAsc' or sort == 'updatedAtAsc' or sort == 'slaDueAsc'">ASC, t.id ASC</when>
+            <otherwise>DESC, t.id DESC</otherwise>
+        </choose>
+        LIMIT #{size}
+    </select>
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM tickets t <include refid="currentSlaJoin"/> <include refid="ticketFilters"/>
+    </select>
+    <insert id="insertDraft">
+        INSERT INTO tickets (id,tenant_id,requester_member_id,category_id,title,description,priority,version,
+                             created_at,updated_at)
+        VALUES (#{ticket.id},#{tenantId},#{ticket.requesterMembershipId},#{ticket.categoryId},#{ticket.title},
+                #{ticket.description},#{ticket.priority},#{ticket.version},#{ticket.createdAt},#{ticket.updatedAt})
+    </insert>
+    <sql id="ticketVersion">WHERE tenant_id = #{tenantId} AND id = #{ticket.id} AND version = #{expectedVersion}</sql>
+    <update id="updateDraft">
+        UPDATE tickets SET category_id = #{ticket.categoryId}, title = #{ticket.title},
+            description = #{ticket.description}, priority = #{ticket.priority}, updated_at = #{ticket.updatedAt},
+            version = version + 1
+        <include refid="ticketVersion"/> AND status = 'DRAFT' AND archived_at IS NULL
+    </update>
+    <update id="updateTransition">
+        UPDATE tickets SET status = #{ticket.status}, number = #{ticket.number},
+            current_assignee_id = #{ticket.assigneeMembershipId}, cycle_no = #{ticket.cycleNo},
+            waiting_reason = #{ticket.waitingReason}, updated_at = #{ticket.updatedAt},
+            first_submitted_at = #{ticket.firstSubmittedAt}, last_resolved_at = #{ticket.lastResolvedAt}, version = version + 1
+        <include refid="ticketVersion"/> AND archived_at IS NULL
+    </update>
+    <update id="updateTriage">
+        UPDATE tickets SET category_id = #{ticket.categoryId}, priority = #{ticket.priority},
+            updated_at = #{ticket.updatedAt}, version = version + 1
+        <include refid="ticketVersion"/> AND status IN ('SUBMITTED','REOPENED') AND archived_at IS NULL
+    </update>
+    <update id="advanceCounter">
+        UPDATE tenant_ticket_counters SET last_number = last_number + 1
+        WHERE tenant_id = #{tenantId} AND last_number &lt; 9223372036854775807
+    </update>
+    <select id="currentNumber" resultType="long">
+        SELECT last_number FROM tenant_ticket_counters WHERE tenant_id = #{tenantId}
+    </select>
+
+    <sql id="categoryColumns">id, code, name, active, created_at, updated_at</sql>
+    <select id="category" resultType="com.casecircuit.ticket.persistence.TicketMapper$Category">
+        SELECT <include refid="categoryColumns"/> FROM ticket_categories WHERE tenant_id = #{tenantId} AND id = #{id}
+    </select>
+    <select id="lockCategory" resultType="com.casecircuit.ticket.persistence.TicketMapper$Category">
+        SELECT <include refid="categoryColumns"/> FROM ticket_categories
+        WHERE tenant_id = #{tenantId} AND id = #{id} FOR UPDATE
+    </select>
+    <select id="categories" resultType="com.casecircuit.ticket.persistence.TicketMapper$Category">
+        SELECT <include refid="categoryColumns"/> FROM ticket_categories WHERE tenant_id = #{tenantId}
+        <if test="!includeInactive">AND active = TRUE</if>
+        <if test="after != null">AND id &gt; #{after}</if>
+        ORDER BY id LIMIT #{size}
+    </select>
+    <insert id="insertCategory">
+        INSERT INTO ticket_categories (id,tenant_id,code,name,active,created_at,updated_at)
+        VALUES (#{category.id},#{tenantId},#{category.code},#{category.name},#{category.active},
+                #{category.createdAt},#{category.updatedAt})
+    </insert>
+    <update id="updateCategory">
+        UPDATE ticket_categories SET name = #{category.name}, active = #{category.active}, updated_at = #{category.updatedAt}
+        WHERE tenant_id = #{tenantId} AND id = #{category.id}
+    </update>
+
+    <sql id="eligibleAssignees">
+        SELECT m.id AS membership_id, u.display_name FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+        JOIN tenants t ON t.id = m.tenant_id
+        WHERE m.tenant_id = #{tenantId} AND t.status = 'ACTIVE' AND m.status = 'ACTIVE' AND u.status = 'ACTIVE'
+        AND EXISTS (SELECT 1 FROM membership_roles mr JOIN roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
+            WHERE mr.tenant_id = m.tenant_id AND mr.membership_id = m.id AND r.role_code = 'AGENT')
+    </sql>
+    <select id="eligibleAssignee" resultType="com.casecircuit.ticket.persistence.TicketMapper$Assignee">
+        <include refid="eligibleAssignees"/> AND m.id = #{id}
+    </select>
+    <select id="assignees" resultType="com.casecircuit.ticket.persistence.TicketMapper$Assignee">
+        <include refid="eligibleAssignees"/>
+        <if test="after != null">AND m.id &gt; #{after}</if>
+        ORDER BY m.id LIMIT #{size}
+    </select>
+    <sql id="activeAssignmentStates">t.status IN ('ASSIGNED','IN_PROGRESS','PENDING')</sql>
+    <select id="hasActiveAssignments" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM tickets t WHERE t.tenant_id = #{tenantId}
+            AND t.current_assignee_id = #{membershipId} AND <include refid="activeAssignmentStates"/>)
+    </select>
+    <select id="hasActiveAssignmentsForUser" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM tenant_memberships m
+            JOIN tickets t ON t.tenant_id = m.tenant_id AND t.current_assignee_id = m.id
+            WHERE m.user_id = #{userId} AND <include refid="activeAssignmentStates"/>)
+    </select>
+
+    <select id="assignments" resultType="com.casecircuit.ticket.persistence.TicketMapper$Assignment">
+        SELECT a.id, a.assignee_member_id AS assignee_membership_id, a.actor_member_id AS actor_membership_id,
+               a.started_at, a.ended_at,
+               <choose><when test="internal">a.reason</when><otherwise>NULL</otherwise></choose> AS reason,
+               assignee.display_name AS assignee_display_name, actor.display_name AS actor_display_name
+        FROM ticket_assignments a
+        JOIN tenant_memberships am ON am.tenant_id = a.tenant_id AND am.id = a.assignee_member_id
+        JOIN users assignee ON assignee.id = am.user_id
+        JOIN tenant_memberships actor_member ON actor_member.tenant_id = a.tenant_id AND actor_member.id = a.actor_member_id
+        JOIN users actor ON actor.id = actor_member.user_id
+        WHERE a.tenant_id = #{tenantId} AND a.ticket_id = #{ticketId}
+        <if test="afterAt != null and afterId != null">
+            AND (a.started_at &lt; #{afterAt} OR (a.started_at = #{afterAt} AND a.id &lt; #{afterId}))
+        </if>
+        ORDER BY a.started_at DESC, a.id DESC LIMIT #{size}
+    </select>
+    <insert id="insertAssignment">
+        INSERT INTO ticket_assignments (id,tenant_id,ticket_id,assignee_member_id,actor_member_id,started_at,reason)
+        VALUES (#{assignment.id},#{tenantId},#{ticketId},#{assignment.assigneeMembershipId},
+                #{assignment.actorMembershipId},#{assignment.startedAt},#{assignment.reason})
+    </insert>
+    <update id="closeAssignment">
+        UPDATE ticket_assignments SET ended_at = #{now}
+        WHERE tenant_id = #{tenantId} AND ticket_id = #{ticketId} AND active_slot = 1
+    </update>
+
+    <sql id="historyPage">
+        WHERE h.tenant_id = #{tenantId} AND h.ticket_id = #{ticketId}
+        <if test="afterAt != null and afterId != null">
+            AND (h.occurred_at &lt; #{afterAt} OR (h.occurred_at = #{afterAt} AND h.id &lt; #{afterId}))
+        </if>
+        ORDER BY h.occurred_at DESC, h.id DESC LIMIT #{size}
+    </sql>
+    <select id="history" resultType="com.casecircuit.ticket.persistence.TicketMapper$History">
+        SELECT history_page.id, history_page.kind, history_page.actor_membership_id, history_page.action,
+               history_page.from_state, history_page.to_state, history_page.ticket_version, history_page.cycle_no,
+               history_page.reason, history_page.old_category_id, history_page.new_category_id,
+               history_page.old_priority, history_page.new_priority, history_page.occurred_at,
+               actor.display_name AS actor_display_name
+        FROM (
+            SELECT status_page.* FROM (
+                SELECT h.id, h.tenant_id, 'STATUS' AS kind, h.actor_member_id AS actor_membership_id,
+                       h.command AS action, h.from_state, h.to_state, h.ticket_version, h.cycle_no,
+                       <choose>
+                           <when test="internal">h.reason</when>
+                           <otherwise>CASE WHEN h.reason_visibility = 'PUBLIC' THEN h.reason ELSE NULL END</otherwise>
+                       </choose> AS reason,
+                       NULL AS old_category_id, NULL AS new_category_id, NULL AS old_priority, NULL AS new_priority,
+                       h.occurred_at
+                FROM ticket_status_histories h <include refid="historyPage"/>
+            ) status_page
+            UNION ALL
+            SELECT triage_page.* FROM (
+                SELECT h.id, h.tenant_id, 'TRIAGE' AS kind,
+                       <choose><when test="internal">h.actor_member_id</when><otherwise>NULL</otherwise></choose>
+                           AS actor_membership_id,
+                       'TRIAGE' AS action, NULL AS from_state, NULL AS to_state, h.ticket_version, NULL AS cycle_no,
+                       <choose><when test="internal">h.reason</when><otherwise>NULL</otherwise></choose> AS reason,
+                       h.old_category_id, h.new_category_id, h.old_priority, h.new_priority, h.occurred_at
+                FROM ticket_triage_histories h <include refid="historyPage"/>
+            ) triage_page
+        ) history_page
+        LEFT JOIN tenant_memberships am ON am.tenant_id = history_page.tenant_id AND am.id = history_page.actor_membership_id
+        LEFT JOIN users actor ON actor.id = am.user_id
+        ORDER BY history_page.occurred_at DESC, history_page.id DESC LIMIT #{size}
+    </select>
+    <insert id="insertStatusHistory">
+        INSERT INTO ticket_status_histories (id,tenant_id,ticket_id,actor_member_id,command,from_state,to_state,
+                                            ticket_version,cycle_no,reason,reason_visibility,occurred_at)
+        VALUES (#{history.id},#{tenantId},#{ticketId},#{history.actorMembershipId},#{history.action},#{history.fromState},
+                #{history.toState},#{history.ticketVersion},#{history.cycleNo},#{history.reason},#{reasonVisibility},
+                #{history.occurredAt})
+    </insert>
+    <insert id="insertTriageHistory">
+        INSERT INTO ticket_triage_histories (id,tenant_id,ticket_id,actor_member_id,old_category_id,new_category_id,
+                                            old_priority,new_priority,ticket_version,reason,occurred_at)
+        VALUES (#{history.id},#{tenantId},#{ticketId},#{history.actorMembershipId},#{history.oldCategoryId},
+                #{history.newCategoryId},#{history.oldPriority},#{history.newPriority},#{history.ticketVersion},
+                #{history.reason},#{history.occurredAt})
+    </insert>
+
+    <select id="comments" resultType="com.casecircuit.ticket.persistence.TicketMapper$Comment">
+        SELECT c.id, c.author_member_id AS author_membership_id, u.display_name AS author_display_name,
+               c.body, c.visibility, c.created_at
+        FROM ticket_comments c
+        JOIN tenant_memberships m ON m.tenant_id = c.tenant_id AND m.id = c.author_member_id
+        JOIN users u ON u.id = m.user_id
+        WHERE c.tenant_id = #{tenantId} AND c.ticket_id = #{ticketId}
+        <if test="!internal">AND c.visibility = 'PUBLIC'</if>
+        <if test="afterAt != null and afterId != null">
+            AND (c.created_at &lt; #{afterAt} OR (c.created_at = #{afterAt} AND c.id &lt; #{afterId}))
+        </if>
+        ORDER BY c.created_at DESC, c.id DESC LIMIT #{size}
+    </select>
+    <insert id="insertComment">
+        INSERT INTO ticket_comments (id,tenant_id,ticket_id,author_member_id,body,visibility,created_at)
+        VALUES (#{comment.id},#{tenantId},#{ticketId},#{comment.authorMembershipId},#{comment.body},#{comment.visibility},
+                #{comment.createdAt})
+    </insert>
+</mapper>

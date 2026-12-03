@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    url: ${CASECIRCUIT_DB_URL}
+    username: ${CASECIRCUIT_DB_USER}
+    password: ${CASECIRCUIT_DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: ${CASECIRCUIT_DB_POOL_SIZE:4}
+      minimum-idle: 0
+      connection-init-sql: "SET time_zone = '+00:00'"
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+
+casecircuit:
+  allowed-origins: ${CASECIRCUIT_ORIGIN}
+
+server:
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      remote-ip-header: X-Forwarded-For
+      internal-proxies: '127\.0\.0\.1|::1|0:0:0:0:0:0:0:1'

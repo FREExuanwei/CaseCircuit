@@ -1,0 +1,9 @@
+spring:
+  config:
+    activate:
+      on-profile: mysql
+  liquibase:
+    enabled: true
+    url: ${CASECIRCUIT_DB_URL}
+    user: ${CASECIRCUIT_MIGRATION_USER}
+    password: ${CASECIRCUIT_MIGRATION_PASSWORD}

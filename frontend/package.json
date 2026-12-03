@@ -1,0 +1,41 @@
+{
+  "name": "casecircuit-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:browser": "node e2e/phase-2.mjs",
+    "test:browser:tickets": "node e2e/phase-3.mjs",
+    "test:browser:sla": "node e2e/phase-4.mjs",
+    "test:browser:collaboration": "node e2e/phase-5.mjs",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.108.4",
+    "antd": "6.7.2",
+    "axios": "1.21.1",
+    "echarts": "6.1.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-router": "8.5.3"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.3.0",
+    "jsdom": "29.1.1",
+    "playwright": "1.65.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}

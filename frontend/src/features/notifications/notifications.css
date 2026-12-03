@@ -1,0 +1,117 @@
+.notification-toolbar {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-height: 36px;
+  background: var(--cc-inset);
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius);
+}
+.notification-entry, .notification-chevron {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 8px;
+  color: var(--cc-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+.notification-entry { border-radius: var(--cc-radius) 0 0 var(--cc-radius); }
+.notification-entry:hover, .notification-chevron:hover { background: var(--cc-hover); color: var(--cc-accent); }
+.notification-glyph {
+  width: 12px;
+  height: 12px;
+  position: relative;
+  border: 1.5px solid currentColor;
+  border-radius: 7px 7px 2px 2px;
+}
+.notification-glyph::after {
+  position: absolute;
+  inset: auto 2px -4px;
+  height: 2px;
+  border-bottom: 1.5px solid currentColor;
+  border-radius: 50%;
+  content: "";
+}
+.notification-count {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  padding: 0 5px;
+  border-radius: 6px;
+  color: var(--cc-muted);
+  background: var(--cc-panel);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.notification-count[data-unread="true"] { color: var(--cc-accent); background: var(--cc-selected); }
+.notification-chevron {
+  padding-inline: 6px;
+  border-radius: 0 var(--cc-radius) var(--cc-radius) 0;
+  border: 0;
+  border-inline-start: 1px solid var(--cc-border);
+  background: transparent;
+  cursor: pointer;
+}
+.notification-popover {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: calc(100% + 10px);
+  inset-inline-end: 0;
+  width: min(390px, calc(100vw - 36px));
+  display: grid;
+  gap: var(--cc-space-3);
+  padding: var(--cc-space-4);
+}
+.notification-popover h2 { font-size: 16px; }
+.notification-stream-state { color: var(--cc-muted); font-size: 12px; }
+.notification-stream-state[data-connected="true"] { color: var(--cc-success); }
+.notification-list { display: grid; min-width: 0; padding: 0; margin: 0; list-style: none; }
+.notification-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--cc-space-2) var(--cc-space-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--cc-space-3) 0;
+  border-block-start: 1px solid var(--cc-separator);
+}
+.notification-row-main, .notification-row-actions { display: flex; min-width: 0; align-items: center; gap: 8px; flex-wrap: wrap; }
+.notification-row-main { flex-wrap: nowrap; }
+.notification-row-main p { font-size: 12px; margin-block-start: 3px; }
+.notification-read-label { margin-inline-start: 6px; }
+.notification-row[data-unread="true"] .notification-read-label { color: var(--cc-accent); }
+.notification-row-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  color: var(--cc-muted);
+  background: var(--cc-inset);
+  border-radius: var(--cc-radius);
+}
+.notification-row[data-unread="true"] .notification-row-icon { color: var(--cc-accent); background: var(--cc-selected); }
+.notification-row[data-type="SLA_BREACH"] .notification-row-icon { color: var(--cc-danger); background: var(--cc-dangerBg); }
+.notification-row[data-type="SLA_WARNING"] .notification-row-icon { color: var(--cc-warning); background: var(--cc-warningBg); }
+.notification-row > .ant-alert { grid-column: 1 / -1; }
+.notification-open { font-weight: 600; text-underline-offset: 3px; }
+.notification-filters { display: flex; justify-content: space-between; align-items: center; gap: var(--cc-space-3); flex-wrap: wrap; }
+.notification-filters .cc-field { min-width: min(100%, 165px); }
+.notification-filters .cc-section-nav a { padding-inline: 10px; }
+
+@media (max-width: 570px) {
+  .notification-entry-label { display: none; }
+  .topbar { position: relative; }
+  .notification-toolbar { position: static; }
+  .notification-popover { inset: calc(100% + 8px) 12px auto auto; }
+  .notification-row { grid-template-columns: minmax(0, 1fr); }
+  .notification-row-actions { padding-inline-start: 32px; }
+  .notification-popover .notification-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px;
+  }
+  .notification-popover .notification-row-actions { padding-inline-start: 0; }
+}

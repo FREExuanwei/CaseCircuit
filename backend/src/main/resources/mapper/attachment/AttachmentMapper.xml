@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.casecircuit.attachment.persistence.AttachmentMapper">
+    <sql id="columns">id,ticket_id,uploaded_by,storage_key,display_name,content_type,byte_size,content_sha256,
+        visibility,status,created_at,scan_due_at,scanned_at,cleanup_due_at,scan_attempts,version</sql>
+    <sql id="ticketScope">tenant_id=#{tenantId} AND ticket_id=#{ticketId}</sql>
+    <sql id="visibility">
+        AND status &lt;&gt; 'REMOVED'
+        <if test="!readInternal">AND visibility = 'PUBLIC'</if>
+        <if test="!manages">AND (status='AVAILABLE' OR uploaded_by=#{membershipId})</if>
+    </sql>
+    <select id="quotaCount" resultType="long">
+        SELECT COUNT(*) FROM ticket_attachments WHERE <include refid="ticketScope"/>
+        AND status IN ('RESERVED','QUARANTINED','AVAILABLE','SCAN_UNAVAILABLE')
+    </select>
+    <insert id="insert">
+        INSERT INTO ticket_attachments (tenant_id,<include refid="columns"/>)
+        VALUES (#{tenantId},#{entry.id},#{entry.ticketId},#{entry.uploadedBy},#{entry.storageKey},#{entry.displayName},
+                #{entry.contentType},#{entry.byteSize},#{entry.contentSha256},#{entry.visibility},#{entry.status},
+                #{entry.createdAt},#{entry.scanDueAt},#{entry.scannedAt},#{entry.cleanupDueAt},#{entry.scanAttempts},#{entry.version})
+    </insert>
+    <select id="scoped" resultType="com.casecircuit.attachment.persistence.AttachmentMapper$Entry">
+        SELECT <include refid="columns"/> FROM ticket_attachments WHERE <include refid="ticketScope"/> AND id=#{id}
+    </select>
+    <select id="visible" resultType="com.casecircuit.attachment.persistence.AttachmentMapper$Entry">
+        SELECT <include refid="columns"/> FROM ticket_attachments
+        WHERE <include refid="ticketScope"/> AND id=#{id} <include refid="visibility"/>
+    </select>
+    <select id="list" resultType="com.casecircuit.attachment.persistence.AttachmentMapper$Entry">
+        SELECT <include refid="columns"/> FROM ticket_attachments
+        WHERE <include refid="ticketScope"/> <include refid="visibility"/>
+        <if test="afterAt != null and afterId != null">
+            AND (created_at &lt; #{afterAt} OR (created_at=#{afterAt} AND id &lt; #{afterId}))
+        </if>
+        ORDER BY created_at DESC,id DESC LIMIT #{size}
+    </select>
+    <update id="change">
+        UPDATE ticket_attachments SET byte_size=#{entry.byteSize},content_sha256=#{entry.contentSha256},status=#{entry.status},
+            scan_due_at=#{entry.scanDueAt},scanned_at=#{entry.scannedAt},cleanup_due_at=#{entry.cleanupDueAt},
+            scan_attempts=#{entry.scanAttempts},version=version+1
+        WHERE tenant_id=#{tenantId} AND ticket_id=#{entry.ticketId} AND id=#{entry.id} AND version=#{expectedVersion}
+    </update>
+    <!-- Only the maintenance worker makes bounded cross-tenant scheduling reads. Mutations use all three IDs. -->
+    <select id="dueForScan" resultType="com.casecircuit.attachment.persistence.AttachmentMapper$Due">
+        SELECT tenant_id,ticket_id,id,version FROM ticket_attachments WHERE scan_due_at &lt;= #{now}
+        ORDER BY scan_due_at,tenant_id,id LIMIT #{size}
+    </select>
+    <select id="dueForCleanup" resultType="com.casecircuit.attachment.persistence.AttachmentMapper$Due">
+        SELECT tenant_id,ticket_id,id,version FROM ticket_attachments WHERE cleanup_due_at &lt;= #{now}
+        ORDER BY cleanup_due_at,tenant_id,id LIMIT #{size}
+    </select>
+    <select id="storageStatus" resultType="string">
+        SELECT status FROM ticket_attachments WHERE storage_key=#{storageKey}
+    </select>
+</mapper>

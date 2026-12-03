@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.casecircuit.identity.persistence.UserMapper">
+    <sql id="accountColumns">id, email_key AS email, display_name, status, platform_admin, session_version</sql>
+    <select id="account" resultType="com.casecircuit.identity.persistence.UserMapper$Account">
+        SELECT <include refid="accountColumns"/> FROM users WHERE id = #{id}
+    </select>
+    <select id="lockAccount" resultType="com.casecircuit.identity.persistence.UserMapper$Account">
+        SELECT <include refid="accountColumns"/> FROM users WHERE id = #{id} FOR UPDATE
+    </select>
+    <select id="credentials" resultType="com.casecircuit.identity.persistence.UserMapper$Credentials">
+        SELECT id, password_hash FROM users WHERE email_key = #{email}
+    </select>
+    <select id="passwordHash" resultType="string">SELECT password_hash FROM users WHERE id = #{id}</select>
+    <select id="list" resultType="com.casecircuit.identity.persistence.UserMapper$Account">
+        SELECT <include refid="accountColumns"/> FROM users
+        <where>
+            <if test="status != null">status = #{status}</if>
+            <if test="after != null">AND id &gt; #{after}</if>
+        </where>
+        ORDER BY id LIMIT #{size}
+    </select>
+    <insert id="insert">
+        INSERT INTO users (id,email_key,display_name,password_hash,status,platform_admin,session_version,created_at,updated_at)
+        VALUES (#{id},#{email},#{displayName},#{passwordHash},'ACTIVE',#{platformAdmin},0,#{now},#{now})
+    </insert>
+    <update id="updateProfile">
+        UPDATE users SET display_name = #{displayName}, updated_at = #{now} WHERE id = #{id}
+    </update>
+    <update id="updatePassword">
+        UPDATE users SET password_hash = #{passwordHash}, session_version = session_version + 1,
+            updated_at = #{now} WHERE id = #{id}
+    </update>
+    <update id="upgradeHash">
+        UPDATE users SET password_hash = #{newHash}, updated_at = #{now}
+        WHERE id = #{id} AND session_version = #{sessionVersion} AND status = 'ACTIVE' AND password_hash = #{oldHash}
+    </update>
+    <update id="updateStatus">
+        UPDATE users SET status = #{status}, session_version = session_version + 1,
+            updated_at = #{now} WHERE id = #{id} AND status &lt;&gt; #{status}
+    </update>
+    <select id="countActiveAdmins" resultType="int">
+        SELECT COUNT(*) FROM users WHERE platform_admin = TRUE AND status = 'ACTIVE'
+    </select>
+    <select id="lockGovernance" resultType="int">SELECT id FROM platform_governance WHERE id = 1 FOR UPDATE</select>
+</mapper>

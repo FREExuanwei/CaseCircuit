@@ -1,0 +1,65 @@
+.attachment-list { list-style: none; display: grid; margin: 0; padding: 0; }
+.attachment-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--cc-space-3);
+  padding: 13px 0;
+  border-block-start: 1px solid var(--cc-separator);
+  min-width: 0;
+}
+.attachment-info { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px; overflow-wrap: anywhere; }
+.attachment-info p { margin-block-start: 3px; font-size: 12px; }
+.attachment-glyph {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 34px;
+  border-radius: 5px 8px 5px 5px;
+  background: var(--cc-selected);
+  color: var(--cc-accent);
+  font-size: 12px;
+}
+.attachment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.attachment-row > .ant-alert { grid-column: 1 / -1; }
+.attachment-status {
+  padding: 2px 7px;
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius);
+  color: var(--cc-muted);
+  background: var(--cc-inset);
+  font-weight: 650;
+  font-size: 12px;
+}
+.attachment-status[data-status="AVAILABLE"] { color: var(--cc-success); background: var(--cc-successBg); }
+.attachment-status[data-status="REJECTED"], .attachment-status[data-status="SCAN_UNAVAILABLE"] {
+  color: var(--cc-danger); background: var(--cc-dangerBg);
+}
+.attachment-status[data-status="QUARANTINED"], .attachment-status[data-status="SCANNING"] {
+  color: var(--cc-warning); background: var(--cc-warningBg);
+}
+.attachment-form { max-width: none; }
+.attachment-form select { max-width: 215px; }
+.attachment-drop {
+  padding: var(--cc-space-3);
+  border: 1px dashed var(--cc-wire);
+  border-radius: var(--cc-radius);
+  background: var(--cc-inset);
+}
+.attachment-drop[data-dragging="true"] { background: var(--cc-selected); border-style: solid; }
+.attachment-drop input { display: block; min-width: 0; width: 100%; }
+.attachment-drop input::file-selector-button {
+  margin-inline-end: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius);
+  color: var(--cc-text);
+  background: var(--cc-panel);
+}
+.attachment-selected { overflow-wrap: anywhere; }
+.attachment-progress { display: grid; gap: 4px; }
+.attachment-progress progress { width: 100%; accent-color: var(--cc-wire); }
+@media (max-width: 650px) {
+  .attachment-row { grid-template-columns: minmax(0, 1fr); }
+  .attachment-actions { padding-inline-start: 39px; }
+}

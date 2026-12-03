@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.casecircuit.tenant.persistence.TenantMapper">
+    <sql id="tenantColumns">t.id, t.slug, t.name, t.report_zone, t.status, t.owner_member_id AS owner_membership_id</sql>
+    <sql id="memberColumns">m.id, m.user_id, u.display_name, m.status, m.joined_at</sql>
+    <sql id="invitationColumns">id, tenant_id, email_key AS email, expires_at, accepted_at, revoked_at</sql>
+    <select id="tenant" resultType="com.casecircuit.tenant.persistence.TenantMapper$Tenant">
+        SELECT <include refid="tenantColumns"/> FROM tenants t WHERE t.id = #{tenantId}
+    </select>
+    <select id="lockTenant" resultType="com.casecircuit.tenant.persistence.TenantMapper$Tenant">
+        SELECT <include refid="tenantColumns"/> FROM tenants t WHERE t.id = #{tenantId} FOR UPDATE
+    </select>
+    <select id="forUser" resultType="com.casecircuit.tenant.persistence.TenantMapper$Tenant">
+        SELECT <include refid="tenantColumns"/> FROM tenant_memberships m JOIN tenants t ON t.id = m.tenant_id
+        WHERE m.user_id = #{user} AND m.status = 'ACTIVE' AND t.status = 'ACTIVE'
+        <if test="after != null">AND t.id &gt; #{after}</if>
+        ORDER BY t.id LIMIT #{size}
+    </select>
+    <select id="platformList" resultType="com.casecircuit.tenant.persistence.TenantMapper$Tenant">
+        SELECT t.id, t.slug, t.name, t.report_zone, t.status, NULL AS owner_membership_id FROM tenants t
+        <where>
+            <if test="status != null">t.status = #{status}</if>
+            <if test="after != null">AND t.id &gt; #{after}</if>
+        </where>
+        ORDER BY t.id LIMIT #{size}
+    </select>
+    <select id="activeMember" resultType="java.util.UUID">
+        SELECT m.id FROM tenant_memberships m JOIN tenants t ON t.id = m.tenant_id
+        WHERE m.tenant_id = #{tenantId} AND m.user_id = #{user} AND m.status = 'ACTIVE' AND t.status = 'ACTIVE'
+    </select>
+    <select id="countOwnerships" resultType="int">
+        SELECT COUNT(*) FROM tenant_memberships m JOIN tenants t ON t.id = m.tenant_id AND t.owner_member_id = m.id
+        WHERE m.user_id = #{user}
+    </select>
+    <select id="member" resultType="com.casecircuit.tenant.persistence.TenantMapper$Member">
+        SELECT <include refid="memberColumns"/> FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+        WHERE m.tenant_id = #{tenantId} AND m.id = #{id}
+    </select>
+    <select id="memberByUser" resultType="com.casecircuit.tenant.persistence.TenantMapper$Member">
+        SELECT <include refid="memberColumns"/> FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+        WHERE m.tenant_id = #{tenantId} AND m.user_id = #{user}
+    </select>
+    <select id="members" resultType="com.casecircuit.tenant.persistence.TenantMapper$Member">
+        SELECT <include refid="memberColumns"/> FROM tenant_memberships m JOIN users u ON u.id = m.user_id
+        WHERE m.tenant_id = #{tenantId}
+        <if test="status != null">AND m.status = #{status}</if>
+        <if test="role != null">
+            AND EXISTS (SELECT 1 FROM membership_roles mr JOIN roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
+                WHERE mr.tenant_id = m.tenant_id AND mr.membership_id = m.id AND r.role_code = #{role})
+        </if>
+        <if test="after != null">AND m.id &gt; #{after}</if>
+        ORDER BY m.id LIMIT #{size}
+    </select>
+    <insert id="insertTenant">
+        INSERT INTO tenants (id,slug,name,report_zone,status,created_at,updated_at)
+        VALUES (#{tenantId},#{slug},#{name},#{zone},'ACTIVE',#{now},#{now})
+    </insert>
+    <insert id="insertCounter">INSERT INTO tenant_ticket_counters (tenant_id) VALUES (#{tenantId})</insert>
+    <update id="updateTenant">
+        UPDATE tenants SET name = #{name}, report_zone = #{zone}, updated_at = #{now} WHERE id = #{tenantId}
+    </update>
+    <update id="updateOwner">UPDATE tenants SET owner_member_id = #{member}, updated_at = #{now} WHERE id = #{tenantId}</update>
+    <update id="updateTenantStatus">
+        UPDATE tenants SET status = #{status}, updated_at = #{now} WHERE id = #{tenantId}
+    </update>
+    <insert id="insertMember">
+        INSERT INTO tenant_memberships (id,tenant_id,user_id,status,joined_at,updated_at)
+        VALUES (#{id},#{tenantId},#{user},'ACTIVE',#{now},#{now})
+    </insert>
+    <update id="updateMemberStatus">
+        UPDATE tenant_memberships SET status = #{status}, updated_at = #{now} WHERE tenant_id = #{tenantId} AND id = #{id}
+    </update>
+    <!-- Only the invitation redemption boundary can locate an invitation globally, using its unique secret digest. -->
+    <select id="findInvitation" resultType="com.casecircuit.tenant.persistence.TenantMapper$Invitation">
+        SELECT <include refid="invitationColumns"/> FROM tenant_invitations WHERE token_digest = #{digest}
+    </select>
+    <select id="invitation" resultType="com.casecircuit.tenant.persistence.TenantMapper$Invitation">
+        SELECT <include refid="invitationColumns"/> FROM tenant_invitations WHERE tenant_id = #{tenantId} AND id = #{id}
+    </select>
+    <select id="invitations" resultType="com.casecircuit.tenant.persistence.TenantMapper$Invitation">
+        SELECT <include refid="invitationColumns"/> FROM tenant_invitations WHERE tenant_id = #{tenantId}
+        <choose>
+            <when test="status == 'ACCEPTED'">AND accepted_at IS NOT NULL</when>
+            <when test="status == 'REVOKED'">AND revoked_at IS NOT NULL</when>
+            <when test="status == 'EXPIRED'">AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at &lt;= #{now}</when>
+            <when test="status == 'PENDING'">AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at &gt; #{now}</when>
+        </choose>
+        <if test="after != null">AND id &gt; #{after}</if>
+        ORDER BY id LIMIT #{size}
+    </select>
+    <select id="countPendingInvitations" resultType="int">
+        SELECT COUNT(*) FROM tenant_invitations WHERE tenant_id = #{tenantId} AND email_key = #{email}
+        AND expires_at &gt; #{now} AND accepted_at IS NULL AND revoked_at IS NULL
+    </select>
+    <insert id="insertInvitation">
+        INSERT INTO tenant_invitations (id,tenant_id,email_key,token_digest,invited_by,expires_at,created_at)
+        VALUES (#{id},#{tenantId},#{email},#{digest},#{actor},#{expires},#{now})
+    </insert>
+    <update id="revokeInvitation">
+        UPDATE tenant_invitations SET revoked_at = #{now} WHERE tenant_id = #{tenantId} AND id = #{id}
+        AND accepted_at IS NULL AND revoked_at IS NULL
+    </update>
+    <update id="acceptInvitation">
+        UPDATE tenant_invitations SET accepted_by = #{member}, accepted_at = #{now}
+        WHERE tenant_id = #{tenantId} AND id = #{id} AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at &gt; #{now}
+    </update>
+</mapper>
