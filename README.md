@@ -38,7 +38,7 @@ npm.cmd --prefix frontend run build
 
 ## 许可证
 
-项目许可证待所有者确认。MIT 是候选方案。第三方组件遵循各自的许可。 [第三方声明](THIRD-PARTY-NOTICES.md)
+项目自有代码及合成产品截图采用 [MIT License](LICENSE)。第三方组件遵循各自的许可证。 [第三方声明](THIRD-PARTY-NOTICES.md)
 
 - [Windows 原生运行](docs/implementation/windows-native-deployment.md) · [部署手册](docs/implementation/deployment-guide.md) · [正式运行配置](docs/implementation/production-configuration.md)
 - [发布前清单](docs/implementation/final-release-checklist.md) · [已知限制](docs/implementation/known-limitations.md) · [源码学习路线](docs/portfolio/source-code-learning-roadmap.md)

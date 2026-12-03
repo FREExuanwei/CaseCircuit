@@ -32,7 +32,7 @@ The source includes the ticket workflow, versioned SLA policy and business calen
 
 ## Evidence and boundaries
 
-See the acceptance report for tests, actual deployment, backup and restore outcomes, and release levels. Performance figures cover the documented local synthetic workload. Project license selection awaits the owner's decision.
+See the acceptance report for tests, actual deployment, backup and restore outcomes, and release levels. Performance figures cover the documented local synthetic workload.
 
 Phase 6 MySQL 9.7.2 TLS, workflow and migration results remain valid. The Phase 7 TLS verification timed out, and the local MySQL service was then found stopped. The Phase 7 reliability scenarios, encrypted backup, independent restore and post-restore checks were unexecuted.
 
@@ -40,7 +40,7 @@ The last local acceptance recorded 67 backend and 35 frontend tests. The H2 two-
 
 ## License
 
-The project license awaits owner approval. MIT is a candidate. [Third-party notices](THIRD-PARTY-NOTICES.md)
+Project-authored source and synthetic product screenshots are licensed under the [MIT License](LICENSE). Third-party components retain their own licenses. [Third-party notices](THIRD-PARTY-NOTICES.md)
 
 [Acceptance](docs/implementation/phase-7-acceptance.md) · [Known limitations](docs/implementation/known-limitations.md) · [Release checklist](docs/implementation/final-release-checklist.md)
 
