@@ -2,48 +2,97 @@
 
 **From Request to Resolution.**
 
-[中文 README](README.md) · [Architecture](docs/implementation/current-architecture.md) · [Final acceptance](docs/implementation/phase-7-acceptance.md)
+Multi-Tenant Enterprise Service Request & Workflow Platform
 
-CaseCircuit is a backend-oriented full-stack portfolio project for multi-tenant service requests and ticket workflows. Requesters submit work, dispatchers assign it, agents respond against SLA targets, and managers review audit trails and operational analytics.
+![Java 25](https://img.shields.io/badge/Java-25-214b77?style=flat-square)
+![Spring Boot 4.1.3](https://img.shields.io/badge/Spring%20Boot-4.1.3-28604b?style=flat-square)
+![React 19](https://img.shields.io/badge/React-19-214b77?style=flat-square)
+![TypeScript 6](https://img.shields.io/badge/TypeScript-6-214b77?style=flat-square)
+![MySQL 9.7 LTS](https://img.shields.io/badge/MySQL-9.7%20LTS-28604b?style=flat-square)
+[![MIT License](https://img.shields.io/badge/License-MIT-4a5366?style=flat-square)](LICENSE)
 
-Planned core development is complete. **`0.2.0-local`** is the final edition for restricted local demonstrations, personal study, and portfolio use. Production deployment remains unverified.
+[简体中文](README.md) · [Quick start](docs/quickstart.md) · [Architecture and documentation](docs/README.md) · [User guide](docs/usage.md)
 
-![CaseCircuit analytics with synthetic data](docs/screenshots/analytics-light.png)
+CaseCircuit is a multi-tenant service desk for receiving, assigning, and resolving enterprise requests. Requesters submit tickets, dispatchers assign them, agents work against SLA targets, and managers review audit history and operational trends. The responsive interface supports desktop and mobile in dark and light themes.
 
-- Spring Security sessions and CSRF protection, tenant and object-level authorization, composite foreign keys and role-based views.
-- Java 25, Spring Boot 4.1.3, MyBatis-Plus and XML, React 19, Vite and Ant Design.
-- MySQL 9.7 LTS, Connector/J and Liquibase. The local 9.7.2 integration reached 29 changesets and used a least-privilege application account over TLS.
-- Versioned business calendars and policies, assignment concurrency controls, an atomic outbox, deduplicated notifications and SSE catch-up.
-- Private attachments remain disabled by default until a trusted scanner and deployment-specific storage controls have been verified.
+<img src="docs/screenshots/notification-dark.png" width="940" alt="Dark notification inbox showing a synthetic ticket assignment"/>
 
-## Run locally
+## Core features
 
-Use Java 25 and Node 24. From the extracted distribution, run `node .\deploy\windows\casecircuit.mjs start --mode health`. Use `status` and `stop` with the same script. The verified local HTTPS mode serves the frontend and health diagnostics at `https://127.0.0.1:8443` without connecting to MySQL. Use the workspace's isolated H2 browser tests for a synthetic business walkthrough.
+| Area | Capabilities |
+| --- | --- |
+| Organization | Sign-in, memberships, RBAC, and object-level authorization |
+| Tickets | Draft, submit, assign, transfer, reply, pause and resume, resolve, close, and reopen |
+| Service levels | Versioned SLA policies and business calendars, response and resolution targets, breach checks and catch-up |
+| Notifications | Transactional outbox, durable inbox, real-time SSE and reconnect catch-up |
+| Reporting and attachments | Trends, service levels, and workload analytics; private attachments disabled by default |
 
-[Backend build](backend/README.md) · [Frontend build](frontend/README.md) · [Windows native deployment](docs/implementation/windows-native-deployment.md) · [Production configuration](docs/implementation/production-configuration.md)
+## Architecture
 
-```powershell
-mvn -B -ntp -f backend/pom.xml package
-npm.cmd --prefix frontend ci
-npm.cmd --prefix frontend run build
+```mermaid
+flowchart LR
+    UI["React + TypeScript"] -->|"HTTPS / JSON + SSE"| SEC["Spring Security"]
+    subgraph APP["Spring Boot modular monolith"]
+        SEC --> CORE["Identity, tenant, tickets, SLA, analytics"]
+        SEC --> SSE["Notification inbox and SSE"]
+        CORE --> SQL["MyBatis-Plus + MyBatis XML"]
+        CORE --> OUT["Transactional outbox"]
+        OUT --> SSE
+        OUT --> SQL
+        SSE --> SQL
+        CORE --> FILES["Private attachments: disabled by default"]
+    end
+    SQL --> MYSQL[("MySQL")]
+    LIQ["Liquibase: separate migration role"] --> MYSQL
 ```
 
-The source includes the ticket workflow, versioned SLA policy and business calendars, tenant checks at both service and persistence layers, and a transactional outbox with durable inbox delivery. [Workflow states](docs/implementation/workflow-state-machine.md) · [Data model](docs/phase-0/05-DATABASE-DESIGN.md)
+The diagram shows application components and dependencies. Windows local HTTPS health mode has been verified. Docker Compose and Nginx are separate deployment templates. [Architecture](docs/architecture.md) · [Database](docs/database.md) · [API](docs/api.md)
 
-## Evidence and boundaries
+## Technical highlights
 
-See the acceptance report for tests, actual deployment, backup and restore outcomes, and release levels. Performance figures cover the documented local synthetic workload.
+- **Tenant and object isolation.** Authorization checks the active membership and RBAC, then the requester, assignee, or organization scope. SQL includes tenant predicates, and composite foreign keys constrain relationships.
+- **Ticket concurrency and transactions.** The workflow has 9 states and 16 transitions. ETags reject stale updates and idempotency keys support safe retries. Transactions coordinate changes to tickets, history, SLA, and the outbox.
+- **Business-time SLA.** Versioned calendars capture time-zone rules, working intervals, and exceptions. A waiting-on-requester interval can pause resolution. Reopening starts a separate cycle.
+- **Reliable delivery and reporting.** The outbox persists events and a unique inbox constraint prevents duplicate deliveries. SSE signals clients to refresh durable state. Reports aggregate in SQL, while React splits route and chart code.
 
-Phase 6 MySQL 9.7.2 TLS, workflow and migration results remain valid. The Phase 7 TLS verification timed out, and the local MySQL service was then found stopped. The Phase 7 reliability scenarios, encrypted backup, independent restore and post-restore checks were unexecuted.
+## Quick start
 
-The last local acceptance recorded 67 backend and 35 frontend tests. The H2 two-process reliability run, MySQL integration, and local HTTPS smoke are documented separately. The Docker, Nginx, and CI setup has static evidence. The 59.2% reduction in cold home-page gzip JavaScript transfer was measured on the documented local workload.
+Use Java 25 and Node.js 24. Run these commands from the repository root in Windows PowerShell. The Maven Wrapper is included.
+
+```powershell
+Push-Location backend
+.\mvnw.cmd -B -ntp package
+Pop-Location
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+node .\deploy\windows\casecircuit.mjs start --mode health
+```
+
+| Mode | Purpose |
+| --- | --- |
+| Windows HTTPS health mode | Built UI and health diagnostics; use `status` to inspect and `stop` to stop this instance |
+| Isolated H2 business demo | Use the test classpath, synthetic data and local Edge for the ticket, SLA and notification scenarios |
+| MySQL runtime configuration | Configure a dedicated database, TLS and a least-privilege runtime account. Use separate credentials for Liquibase migrations |
+
+[Build and run](docs/quickstart.md) · [MySQL and container configuration](docs/deployment.md)
+
+## Screenshots
+
+<table>
+<tr>
+<td valign="top"><strong>Light analytics</strong><br/><img src="docs/screenshots/analytics-light.png" width="620" alt="Light analytics dashboard with synthetic data"/></td>
+<td valign="top"><strong>Mobile ticket · 390 px</strong><br/><img src="docs/screenshots/ticket-mobile.png" width="220" alt="Mobile ticket detail with the attachment feature disabled"/></td>
+</tr>
+</table>
+
+Screenshots use synthetic data from an isolated environment.
+
+## Quality and limitations
+
+Recorded local checks include 67 backend tests, 35 frontend tests, real MySQL 9.7.2 business integration and 29 migrations, and Windows HTTPS start and stop. In the Phase 6 local Edge cold-load comparison, home-page compressed JavaScript transfer fell 59.2%. These measurements cover that local run. [Quality and testing](docs/quality.md)
+
+`0.2.0-local` is for study, portfolio use and restricted local demonstrations. Production deployment, the Phase 7 MySQL reliability recheck, and real encrypted backup and restoration remain unverified. Production attachment scanning and storage controls are pending, so upload and download are disabled by default. Container templates have static checks. [Known limitations](docs/limitations.md)
 
 ## License
 
-Project-authored source and synthetic product screenshots are licensed under the [MIT License](LICENSE). Third-party components retain their own licenses. [Third-party notices](THIRD-PARTY-NOTICES.md)
-
-[Acceptance](docs/implementation/phase-7-acceptance.md) · [Known limitations](docs/implementation/known-limitations.md) · [Release checklist](docs/implementation/final-release-checklist.md)
-
-[Dark notification center](docs/screenshots/notification-dark.png) · [Mobile ticket](docs/screenshots/ticket-mobile.png) · [Light analytics](docs/screenshots/analytics-light.png)
-
-[Résumé entry](docs/portfolio/resume-project-en.md) · [Demo](docs/portfolio/product-demonstration-guide.md) · [Source learning roadmap](docs/portfolio/source-code-learning-roadmap.md)
+Project-authored source and synthetic screenshots are licensed under the [MIT License](LICENSE), copyright FREExuanwei (2026). Third-party components retain their own terms. [Third-party notices](THIRD-PARTY-NOTICES.md)
